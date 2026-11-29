@@ -1,4 +1,11 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import {
+  getIdTokenResult,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import type {
   VitalMetric,
   PatientInfo,
@@ -9,10 +16,11 @@ import type {
   DoctorUser,
   ViewTab,
   AmbulanceTelemetry,
+  TelemetrySample,
 } from '../types';
 import { rankalaLocation, hospitalLocations } from '../data/hospitalLocations';
-import { saveDashboardSnapshot } from '../lib/firestore';
 import { subscribeToAmbulanceTelemetry } from '../lib/telemetry';
+import { auth } from '../lib/firebase';
 
 interface AmbulanceContextType {
   activeTab: ViewTab;
@@ -20,6 +28,9 @@ interface AmbulanceContextType {
   vitals: VitalMetric[];
   ecgWaveform: number[];
   telemetry: AmbulanceTelemetry | null;
+  telemetryHistory: TelemetrySample[];
+  telemetryStatus: 'connecting' | 'connected' | 'offline' | 'error';
+  telemetryError: string | null;
   patient: PatientInfo;
   ambulance: AmbulanceLocation;
   treatments: Treatment[];
@@ -37,72 +48,81 @@ interface AmbulanceContextType {
   setShowSosModal: (show: boolean) => void;
   isAudioMuted: boolean;
   setIsAudioMuted: (muted: boolean) => void;
-  databaseStatus: 'idle' | 'syncing' | 'synced' | 'error';
-  databaseError: string | null;
   triggerAudioBeep: (type?: 'ecg' | 'sos') => void;
-  // Doctor Auth State
+  // Staff authentication state
   isAuthenticated: boolean;
+  currentRole: 'doctor' | 'admin' | 'ambulance_staff' | null;
+  assignedAmbulanceId: string | null;
+  authStatus: 'loading' | 'authenticated' | 'unauthenticated' | 'error';
+  authError: string | null;
   currentDoctor: DoctorUser;
-  loginDoctor: (email: string, pass: string, department: string) => void;
-  logoutDoctor: () => void;
+  loginStaff: (email: string, pass: string) => Promise<void>;
+  logoutStaff: () => Promise<void>;
 }
 
-// Initial Baseline Vitals converted into ZERO as requested
+type StaffRole = 'doctor' | 'admin' | 'ambulance_staff';
+
+interface StaffIdentity {
+  role: StaffRole;
+  assignedAmbulanceId: string | null;
+  doctor: DoctorUser | null;
+}
+
 const initialVitals: VitalMetric[] = [
   {
     id: 'hr',
     name: 'Heart Rate',
-    value: 0,
+    value: '--',
     unit: 'bpm',
     normalRange: '60-100 bpm',
     status: 'normal',
     color: '#22c55e',
     bgLight: 'rgba(34, 197, 94, 0.1)',
-    history: [0, 0, 0, 0, 0, 0, 0, 0],
+    history: [],
   },
   {
     id: 'spo2',
     name: 'SpO2',
-    value: 0,
+    value: '--',
     unit: '%',
     normalRange: '95-100%',
     status: 'normal',
     color: '#38bdf8',
     bgLight: 'rgba(56, 189, 248, 0.1)',
-    history: [0, 0, 0, 0, 0, 0, 0, 0],
+    history: [],
   },
   {
     id: 'bp',
     name: 'Blood Pressure',
-    value: '0/0',
+    value: '--',
     unit: 'mmHg',
     normalRange: '90/60 - 120/80',
     status: 'normal',
     color: '#f97316',
     bgLight: 'rgba(249, 115, 22, 0.1)',
-    history: [0, 0, 0, 0, 0, 0, 0],
+    history: [],
   },
   {
     id: 'rr',
     name: 'Respiratory Rate',
-    value: 0,
+    value: '--',
     unit: 'rpm',
     normalRange: '12-20 rpm',
     status: 'normal',
     color: '#a855f7',
     bgLight: 'rgba(168, 85, 247, 0.1)',
-    history: [0, 0, 0, 0, 0, 0, 0],
+    history: [],
   },
   {
     id: 'temp',
     name: 'Temperature',
-    value: '0.0',
+    value: '--',
     unit: '°C',
     normalRange: '36.1-37.2°C',
     status: 'normal',
     color: '#ef4444',
     bgLight: 'rgba(239, 68, 68, 0.1)',
-    history: [0, 0, 0, 0, 0, 0],
+    history: [],
   },
 ];
 
@@ -118,11 +138,11 @@ const initialPatient: PatientInfo = {
 };
 
 const configuredAmbulanceId = import.meta.env.VITE_AMBULANCE_ID || 'AMB-108';
+const telemetryStaleAfterMs = 30_000;
 
-// Initial Ambulance Telemetry Location converted to zero initial telemetry baseline
 const initialAmbulance: AmbulanceLocation = {
   ambulanceId: configuredAmbulanceId,
-  status: 'Standby / Telemetry Ready',
+  status: 'Awaiting device telemetry',
   distanceKm: 0.0,
   etaMins: 0,
   speedKmh: 0,
@@ -142,6 +162,47 @@ const initialDoctor: DoctorUser = {
   hospitalName: 'St. Jude General Hospital ER',
 };
 
+const doctorFromClaims = (user: User, claims: Record<string, unknown>): DoctorUser => {
+  const role = claims.role;
+  if (role !== 'doctor' && role !== 'admin') {
+    throw new Error('This account is not authorized. Ask an administrator to assign the doctor or admin role.');
+  }
+
+  const email = user.email ?? '';
+  return {
+    id: user.uid,
+    name: user.displayName || email || 'Authorized staff',
+    title: role === 'admin' ? 'System Administrator' : 'Authorized Doctor',
+    department: typeof claims.department === 'string' ? claims.department : 'Emergency Care',
+    email,
+    avatarUrl: user.photoURL ?? initialDoctor.avatarUrl,
+    hospitalName: typeof claims.hospitalName === 'string' ? claims.hospitalName : undefined,
+  };
+};
+
+const identityFromClaims = (user: User, claims: Record<string, unknown>): StaffIdentity => {
+  if (claims.role === 'doctor' || claims.role === 'admin') {
+    return {
+      role: claims.role,
+      assignedAmbulanceId: null,
+      doctor: doctorFromClaims(user, claims),
+    };
+  }
+
+  const ambulanceId = claims.ambulanceId;
+  if (claims.role === 'ambulance_staff'
+    && typeof ambulanceId === 'string'
+    && /^[A-Za-z0-9_-]{1,64}$/.test(ambulanceId)) {
+    return {
+      role: 'ambulance_staff',
+      assignedAmbulanceId: ambulanceId,
+      doctor: null,
+    };
+  }
+
+  throw new Error('This account is not authorized. Ask an administrator to assign a valid staff role.');
+};
+
 const initialTreatments: Treatment[] = [
   { id: '1', time: '10:15 AM', description: 'Oxygen Therapy Started', completed: true },
   { id: '2', time: '10:18 AM', description: 'IV Fluid Administered', completed: true },
@@ -151,9 +212,7 @@ const initialMedications: Medication[] = [
   { id: 'm1', name: 'Paracetamol', dosage: '500 mg' },
 ];
 
-const initialAlerts: AlertItem[] = [
-  { id: 'a1', type: 'info', message: 'Telemetry System Standby (Initial Zero State)', time: '10:00 AM' },
-];
+const initialAlerts: AlertItem[] = [];
 
 const AmbulanceContext = createContext<AmbulanceContextType | undefined>(undefined);
 
@@ -162,6 +221,9 @@ export const AmbulanceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [vitals, setVitals] = useState<VitalMetric[]>(initialVitals);
   const [ecgWaveform, setEcgWaveform] = useState<number[]>([]);
   const [telemetry, setTelemetry] = useState<AmbulanceTelemetry | null>(null);
+  const [telemetryHistory, setTelemetryHistory] = useState<TelemetrySample[]>([]);
+  const [telemetryStatus, setTelemetryStatus] = useState<'connecting' | 'connected' | 'offline' | 'error'>('connecting');
+  const [telemetryError, setTelemetryError] = useState<string | null>(null);
   const [patient] = useState<PatientInfo>(initialPatient);
   const [ambulance, setAmbulance] = useState<AmbulanceLocation>(initialAmbulance);
   const [treatments, setTreatments] = useState<Treatment[]>(initialTreatments);
@@ -172,15 +234,22 @@ export const AmbulanceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   // Doctor Auth State
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(true);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authStatus, setAuthStatus] = useState<'loading' | 'authenticated' | 'unauthenticated' | 'error'>(
+    auth ? 'loading' : 'error',
+  );
+  const [authError, setAuthError] = useState<string | null>(
+    auth ? null : 'Firebase is not configured. Add the required VITE_FIREBASE_* values to .env.local.',
+  );
+  const [currentRole, setCurrentRole] = useState<'doctor' | 'admin' | 'ambulance_staff' | null>(null);
+  const [assignedAmbulanceId, setAssignedAmbulanceId] = useState<string | null>(null);
   const [currentDoctor, setCurrentDoctor] = useState<DoctorUser>(initialDoctor);
 
   const [showVoiceCallModal, setShowVoiceCallModal] = useState(false);
   const [showMessageDrawer, setShowMessageDrawer] = useState(false);
   const [showSosModal, setShowSosModal] = useState(false);
   const [isAudioMuted, setIsAudioMuted] = useState(false);
-  const [databaseStatus, setDatabaseStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
-  const [databaseError, setDatabaseError] = useState<string | null>(null);
+  const lastTelemetryTimestamp = useRef<number | null>(null);
   const sirenRef = useRef<{
     context: AudioContext;
     oscillator: OscillatorNode;
@@ -189,60 +258,183 @@ export const AmbulanceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   } | null>(null);
 
   useEffect(() => {
+    const firebaseAuth = auth;
+    if (!firebaseAuth) return;
+
+    let active = true;
+    const unsubscribe = onAuthStateChanged(firebaseAuth, async (user) => {
+      if (!active) return;
+      if (!user) {
+        setIsAuthenticated(false);
+        setCurrentRole(null);
+        setAssignedAmbulanceId(null);
+        setAuthStatus('unauthenticated');
+        return;
+      }
+
+      try {
+        const token = await getIdTokenResult(user, true);
+        const identity = identityFromClaims(user, token.claims);
+        if (!active) return;
+        setCurrentRole(identity.role);
+        setAssignedAmbulanceId(identity.assignedAmbulanceId);
+        setAmbulance((currentAmbulance) => ({
+          ...currentAmbulance,
+          ambulanceId: identity.assignedAmbulanceId || configuredAmbulanceId,
+        }));
+        if (identity.doctor) setCurrentDoctor(identity.doctor);
+        setIsAuthenticated(true);
+        setAuthStatus('authenticated');
+        setAuthError(null);
+      } catch (error) {
+        if (!active) return;
+        const message = error instanceof Error ? error.message : 'Unable to verify this account.';
+        setAuthError(message);
+        setAuthStatus('error');
+        setIsAuthenticated(false);
+        await signOut(firebaseAuth);
+      }
+    }, (error) => {
+      if (!active) return;
+      setAuthError(`Firebase Authentication failed: ${error.message}`);
+      setAuthStatus('error');
+      setIsAuthenticated(false);
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    const telemetryAmbulanceId = currentRole === 'ambulance_staff'
+      ? assignedAmbulanceId
+      : configuredAmbulanceId;
+    if (authStatus !== 'authenticated' || currentRole === null || !telemetryAmbulanceId) return;
+
+    lastTelemetryTimestamp.current = null;
+    setTelemetry(null);
+    setTelemetryHistory([]);
+    setEcgWaveform([]);
+    setVitals(initialVitals);
+    setTelemetryStatus('connecting');
+    setTelemetryError(null);
+    setAmbulance((currentAmbulance) => ({
+      ...currentAmbulance,
+      ambulanceId: telemetryAmbulanceId,
+      status: 'Awaiting device telemetry',
+    }));
+
     const unsubscribe = subscribeToAmbulanceTelemetry(
-      configuredAmbulanceId,
+      telemetryAmbulanceId,
       (nextTelemetry) => {
+        if (!nextTelemetry) {
+          setTelemetry(null);
+          setTelemetryStatus('offline');
+          return;
+        }
+
+        const isNewSample = lastTelemetryTimestamp.current !== nextTelemetry.timestamp;
+        lastTelemetryTimestamp.current = nextTelemetry.timestamp;
         setTelemetry(nextTelemetry);
         setEcgWaveform(nextTelemetry.ecgWaveform);
+        setTelemetryStatus(nextTelemetry.connectionStatus === 'online' ? 'connected' : 'offline');
+        setTelemetryError(null);
+        if (isNewSample) {
+          setTelemetryHistory((history) => [...history, {
+            timestamp: nextTelemetry.timestamp,
+            heartRate: nextTelemetry.heartRate,
+            spo2: nextTelemetry.spo2,
+            bloodPressure: nextTelemetry.bloodPressure,
+            respiratoryRate: nextTelemetry.respiratoryRate,
+            temperature: nextTelemetry.temperature,
+          }].slice(-120));
+        }
         setVitals((currentVitals) => currentVitals.map((vital) => {
           const nextValue: number | string = vital.id === 'hr'
-            ? nextTelemetry.heartRate
+            ? nextTelemetry.heartRate ?? '--'
             : vital.id === 'spo2'
-              ? nextTelemetry.spo2
+              ? nextTelemetry.spo2 ?? '--'
               : vital.id === 'bp'
-                ? nextTelemetry.bloodPressure
+                ? nextTelemetry.bloodPressure ?? '--'
                 : vital.id === 'rr'
-                  ? nextTelemetry.respiratoryRate
-                  : nextTelemetry.temperature.toFixed(1);
+                  ? nextTelemetry.respiratoryRate ?? '--'
+                  : nextTelemetry.temperature?.toFixed(1) ?? '--';
 
-          const numericValue = typeof nextValue === 'number' ? nextValue : Number(nextValue);
+          const numericValue = typeof nextValue === 'number'
+            ? nextValue
+            : vital.id === 'bp'
+              ? Number.parseFloat(String(nextValue).split('/')[0])
+              : Number(nextValue);
           return {
             ...vital,
             value: nextValue,
-            history: [...vital.history.slice(-7), Number.isFinite(numericValue) ? numericValue : 0],
+            history: isNewSample && Number.isFinite(numericValue)
+              ? [...vital.history.slice(-119), numericValue]
+              : vital.history,
           };
         }));
         setAmbulance((currentAmbulance) => ({
           ...currentAmbulance,
+          ambulanceId: nextTelemetry.ambulanceId,
           status: nextTelemetry.connectionStatus === 'online' ? 'Live IoT Telemetry' : 'Telemetry Offline',
         }));
       },
       (error) => {
-        setDatabaseStatus('error');
-        setDatabaseError(`Unable to subscribe to ${configuredAmbulanceId} telemetry: ${error.message}`);
+        setTelemetryStatus('error');
+        setTelemetryError(`Unable to subscribe to ${telemetryAmbulanceId} telemetry: ${error.message}`);
       },
     );
 
     return unsubscribe;
-  }, []);
+  }, [authStatus, currentRole, assignedAmbulanceId]);
 
-  const loginDoctor = (email: string, _pass: string, department: string) => {
-    setCurrentDoctor({
-      id: 'DOC-' + Math.floor(10000 + Math.random() * 90000),
-      name: email.split('@')[0].replace('.', ' ').toUpperCase().padStart(4, 'Dr. '),
-      title: 'Attending Specialist',
-      department: department || 'Emergency Care',
-      email: email,
-      avatarUrl: 'https://images.unsplash.com/photo-1622253692010-333f2da6031d?auto=format&fit=crop&q=80&w=250',
-      hospitalName: 'St. Jude General Hospital ER',
-    });
-    setIsAuthenticated(true);
-    setActiveTab('dashboard');
+  useEffect(() => {
+    if (!telemetry || telemetry.connectionStatus !== 'online' || telemetryStatus === 'error') return;
+
+    const updateFreshness = () => {
+      setTelemetryStatus(Date.now() - telemetry.timestamp > telemetryStaleAfterMs ? 'offline' : 'connected');
+    };
+    updateFreshness();
+    const intervalId = window.setInterval(updateFreshness, 1000);
+    return () => window.clearInterval(intervalId);
+  }, [telemetry, telemetryStatus]);
+
+  const loginStaff = async (email: string, pass: string) => {
+    if (!auth) {
+      throw new Error('Firebase is not configured. Add the required VITE_FIREBASE_* values to .env.local.');
+    }
+
+    setAuthError(null);
+    const credentials = await signInWithEmailAndPassword(auth, email, pass);
+    try {
+      const token = await getIdTokenResult(credentials.user, true);
+      const identity = identityFromClaims(credentials.user, token.claims);
+      setCurrentRole(identity.role);
+      setAssignedAmbulanceId(identity.assignedAmbulanceId);
+      setAmbulance((currentAmbulance) => ({
+        ...currentAmbulance,
+        ambulanceId: identity.assignedAmbulanceId || configuredAmbulanceId,
+      }));
+      if (identity.doctor) setCurrentDoctor(identity.doctor);
+      setIsAuthenticated(true);
+      setAuthStatus('authenticated');
+      setActiveTab('dashboard');
+    } catch (error) {
+      await signOut(auth);
+      throw error;
+    }
   };
 
-  const logoutDoctor = () => {
-    setIsAuthenticated(false);
-    setActiveTab('login');
+  const logoutStaff = async () => {
+    if (!auth) return;
+    try {
+      await signOut(auth);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to sign out.';
+      setAuthError(message);
+    }
   };
 
   const stopSiren = () => {
@@ -334,28 +526,6 @@ export const AmbulanceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setMedications((prev) => [...prev, newMed]);
   };
 
-  useEffect(() => {
-    setDatabaseStatus('syncing');
-    setDatabaseError(null);
-    void saveDashboardSnapshot({
-      patient,
-      doctor: currentDoctor,
-      ambulance,
-      vitals,
-      treatments,
-      medications,
-      alerts,
-      doctorNotes,
-    }).then(() => {
-      setDatabaseStatus('synced');
-    }).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : 'Unknown Firebase error';
-      setDatabaseStatus('error');
-      setDatabaseError(message);
-      console.error('Unable to sync dashboard data with Firestore.', error);
-    });
-  }, [ambulance, alerts, currentDoctor, doctorNotes, medications, patient, treatments, vitals]);
-
   return (
     <AmbulanceContext.Provider
       value={{
@@ -364,6 +534,9 @@ export const AmbulanceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         vitals,
         ecgWaveform,
         telemetry,
+        telemetryHistory,
+        telemetryStatus,
+        telemetryError,
         patient,
         ambulance,
         treatments,
@@ -381,13 +554,15 @@ export const AmbulanceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setShowSosModal,
         isAudioMuted,
         setIsAudioMuted,
-        databaseStatus,
-        databaseError,
         triggerAudioBeep,
         isAuthenticated,
+        currentRole,
+        assignedAmbulanceId,
+        authStatus,
+        authError,
         currentDoctor,
-        loginDoctor,
-        logoutDoctor,
+        loginStaff,
+        logoutStaff,
       }}
     >
       {children}

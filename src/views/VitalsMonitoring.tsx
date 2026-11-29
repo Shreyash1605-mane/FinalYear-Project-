@@ -1,20 +1,21 @@
 import React from 'react';
 import { useAmbulance } from '../context/AmbulanceContext';
-import { Activity, RefreshCw, ShieldCheck, Heart, Wind } from 'lucide-react';
+import { Activity, Heart, Wind } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 
 export const VitalsMonitoring: React.FC = () => {
-  const { vitals } = useAmbulance();
-
-  const detailedTelemetryData = [
-    { time: '10:00:00', hr: 0, spo2: 0, bpSys: 0, bpDia: 0, rr: 0, temp: 0 },
-    { time: '10:05:00', hr: 0, spo2: 0, bpSys: 0, bpDia: 0, rr: 0, temp: 0 },
-    { time: '10:10:00', hr: 0, spo2: 0, bpSys: 0, bpDia: 0, rr: 0, temp: 0 },
-    { time: '10:15:00', hr: 0, spo2: 0, bpSys: 0, bpDia: 0, rr: 0, temp: 0 },
-    { time: '10:20:00', hr: 0, spo2: 0, bpSys: 0, bpDia: 0, rr: 0, temp: 0 },
-    { time: '10:25:00', hr: 0, spo2: 0, bpSys: 0, bpDia: 0, rr: 0, temp: 0 },
-    { time: '10:30:00', hr: 0, spo2: 0, bpSys: 0, bpDia: 0, rr: 0, temp: 0 },
-  ];
+  const { vitals, telemetryHistory, telemetryStatus, ambulance } = useAmbulance();
+  const chartData = telemetryHistory.map((sample) => {
+    const [bpSys, bpDia] = sample.bloodPressure?.split('/').map(Number) ?? [null, null];
+    return {
+      time: new Date(sample.timestamp).toLocaleTimeString(),
+      hr: sample.heartRate,
+      spo2: sample.spo2,
+      bpSys,
+      bpDia,
+      rr: sample.respiratoryRate,
+    };
+  });
 
   return (
     <div className="p-5 space-y-6 max-w-[1600px] mx-auto">
@@ -24,16 +25,15 @@ export const VitalsMonitoring: React.FC = () => {
           <h1 className="text-lg font-bold text-white flex items-center gap-2">
             <Activity className="w-5 h-5 text-emerald-400" /> Dedicated Telemetry & Vitals Monitor
           </h1>
-          <p className="text-xs text-slate-400">Continuous multi-parameter wireless telemetry stream from Ambulance AMB-108</p>
+          <p className="text-xs text-slate-400">Live sensor telemetry from Ambulance {ambulance.ambulanceId}</p>
         </div>
-        <div className="flex items-center space-x-3 text-xs">
-          <span className="bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-3 py-1.5 rounded-lg font-medium flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4" /> Telemetry Signal: 98% (5G Low Latency)
-          </span>
-          <button className="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 transition-all flex items-center gap-1 cursor-pointer">
-            <RefreshCw className="w-3.5 h-3.5 text-blue-400" /> Force Calibration
-          </button>
-        </div>
+        <span className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+          telemetryStatus === 'connected'
+            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+            : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+        }`}>
+          {telemetryStatus === 'connected' ? 'Sensor stream connected' : telemetryStatus === 'error' ? 'Sensor stream error' : 'Waiting for sensor stream'}
+        </span>
       </div>
 
       {/* Grid of Vitals Live Summary Cards */}
@@ -67,9 +67,9 @@ export const VitalsMonitoring: React.FC = () => {
           <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2 border-b border-slate-800 pb-3">
             <Heart className="w-4 h-4 text-emerald-400" /> Heart Rate & Blood Pressure Live Telemetry Waveform
           </h2>
-          <div className="h-72 w-full">
+          {chartData.length > 0 ? <div className="h-72 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={detailedTelemetryData}>
+              <LineChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                 <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
                 <YAxis stroke="#64748b" fontSize={11} domain={[0, 160]} />
@@ -79,16 +79,16 @@ export const VitalsMonitoring: React.FC = () => {
                 <Line type="monotone" dataKey="bpDia" name="Diastolic BP (mmHg)" stroke="#a855f7" strokeWidth={2} dot={false} />
               </LineChart>
             </ResponsiveContainer>
-          </div>
+          </div> : <p className="py-16 text-center text-sm text-slate-500">Live readings will appear here when the ambulance sensors connect.</p>}
         </div>
 
         <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 space-y-4">
           <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2 border-b border-slate-800 pb-3">
             <Wind className="w-4 h-4 text-cyan-400" /> Oxygen Saturation (SpO2 %) & Respiratory Rate
           </h2>
-          <div className="h-64 w-full">
+          {chartData.length > 0 ? <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={detailedTelemetryData}>
+              <LineChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                 <XAxis dataKey="time" stroke="#64748b" fontSize={11} />
                 <YAxis stroke="#64748b" fontSize={11} domain={[0, 100]} />
@@ -97,7 +97,7 @@ export const VitalsMonitoring: React.FC = () => {
                 <Line type="monotone" dataKey="rr" name="Respiratory Rate (rpm)" stroke="#ec4899" strokeWidth={2} dot={false} />
               </LineChart>
             </ResponsiveContainer>
-          </div>
+          </div> : <p className="py-12 text-center text-sm text-slate-500">No sensor history received yet.</p>}
         </div>
       </div>
     </div>

@@ -10,14 +10,19 @@ export const Header: React.FC = () => {
     setShowSosModal,
     isAuthenticated,
     currentDoctor,
-    logoutDoctor,
+    logoutStaff,
     setActiveTab,
   } = useAmbulance();
 
   return (
     <header className="bg-[#0b1328] border-b border-slate-800/80 px-4 py-3 flex items-center justify-between sticky top-0 z-30 shadow-lg select-none">
       <div className="flex items-center space-x-3">
-        <h1 className="text-lg font-bold tracking-wider text-slate-100 uppercase flex items-center gap-2">
+        <h1 className="text-lg font-bold tracking-wider text-slate-100 uppercase flex items-center gap-3">
+          <img
+            src="/ambulance-icon.png"
+            alt=""
+            className="h-9 w-9 rounded-xl border border-slate-700/80 object-cover"
+          />
           <span>AMBULANCE - LIVE MONITORING</span>
         </h1>
       </div>
@@ -74,9 +79,9 @@ export const Header: React.FC = () => {
               </div>
 
               <button
-                onClick={logoutDoctor}
+                onClick={logoutStaff}
                 className="p-1.5 bg-slate-800/80 hover:bg-red-500/20 text-slate-400 hover:text-red-400 rounded-lg border border-slate-700/80 transition-all cursor-pointer"
-                title="Sign Out Doctor / Switch User"
+                title="Sign Out Staff / Switch User"
               >
                 <LogOut className="w-4 h-4" />
               </button>
@@ -87,7 +92,7 @@ export const Header: React.FC = () => {
               className="bg-blue-600 hover:bg-blue-500 text-white text-xs px-3 py-1.5 rounded-lg font-semibold flex items-center gap-1.5 transition-all cursor-pointer shadow-md shadow-blue-900/30"
             >
               <User className="w-4 h-4" />
-              <span>Doctor Login</span>
+              <span>Staff Login</span>
             </button>
           )}
         </div>

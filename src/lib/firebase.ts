@@ -1,5 +1,5 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
-import { getAuth, signInAnonymously, type Auth, type User } from 'firebase/auth';
+import { getAuth, type Auth } from 'firebase/auth';
 import { getAnalytics, isSupported, type Analytics } from 'firebase/analytics';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 
@@ -29,15 +29,5 @@ export const db: Firestore | null = app ? getFirestore(app) : null;
 export const analytics: Promise<Analytics | null> = app
   ? isSupported().then((supported) => (supported ? getAnalytics(app) : null))
   : Promise.resolve(null);
-
-export async function ensureFirebaseUser(): Promise<User> {
-  if (!auth) {
-    throw new Error('Firebase is not configured. Add the required VITE_FIREBASE_* values to your local .env file.');
-  }
-
-  if (auth.currentUser) return auth.currentUser;
-  const credentials = await signInAnonymously(auth);
-  return credentials.user;
-}
 
 export default app;

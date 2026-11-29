@@ -4,9 +4,10 @@ import { HeartPulse, AlertCircle, Play, Pause, Volume2 } from 'lucide-react';
 import { useAmbulance } from '../context/AmbulanceContext';
 
 export const EcgMonitorView: React.FC = () => {
-  const { triggerAudioBeep } = useAmbulance();
+  const { triggerAudioBeep, vitals, telemetryStatus, telemetry } = useAmbulance();
   const [selectedLead, setSelectedLead] = useState<string>('Lead II');
   const [isPaused, setIsPaused] = useState<boolean>(false);
+  const heartRate = vitals.find((vital) => vital.id === 'hr')?.value ?? '--';
 
   const leadsList = ['Lead I', 'Lead II', 'Lead III', 'aVR', 'aVL', 'aVF', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6'];
 
@@ -16,9 +17,9 @@ export const EcgMonitorView: React.FC = () => {
       <div className="flex flex-wrap justify-between items-center gap-4 bg-slate-900/80 p-4 rounded-xl border border-slate-800">
         <div>
           <h1 className="text-lg font-bold text-white flex items-center gap-2">
-            <HeartPulse className="w-5 h-5 text-emerald-400" /> 12-Lead Diagnostic ECG Monitor
+            <HeartPulse className="w-5 h-5 text-emerald-400" /> 5-Lead ECG Telemetry Monitor
           </h1>
-          <p className="text-xs text-slate-400">High-fidelity electro-cardiogram rhythm analysis stream & ST-segment telemetry</p>
+          <p className="text-xs text-slate-400">ECG waveform and heart rate received from the ambulance sensor gateway.</p>
         </div>
 
         <div className="flex items-center space-x-3 text-xs">
@@ -94,19 +95,25 @@ export const EcgMonitorView: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs pt-2">
           <div className="bg-slate-900/80 p-3 rounded-lg border border-slate-800 flex justify-between items-center">
             <span className="text-slate-400">Heart Rate (PR):</span>
-            <span className="text-emerald-400 font-bold text-base">0 bpm</span>
+            <span className="text-emerald-400 font-bold text-base">{heartRate} bpm</span>
           </div>
           <div className="bg-slate-900/80 p-3 rounded-lg border border-slate-800 flex justify-between items-center">
             <span className="text-slate-400">QRS Interval:</span>
-            <span className="text-slate-200 font-bold">0 ms</span>
+            <span className="text-slate-200 font-bold">Not provided</span>
           </div>
           <div className="bg-slate-900/80 p-3 rounded-lg border border-slate-800 flex justify-between items-center">
             <span className="text-slate-400">QTc Interval:</span>
-            <span className="text-slate-200 font-bold">0 ms</span>
+            <span className="text-slate-200 font-bold">Not provided</span>
           </div>
           <div className="bg-slate-900/80 p-3 rounded-lg border border-slate-800 flex items-center gap-2 text-slate-400">
             <AlertCircle className="w-4 h-4 text-blue-400 shrink-0" />
-            <span className="font-semibold text-[11px]">Telemetry Baseline Ready</span>
+            <span className="font-semibold text-[11px]">
+              {telemetryStatus === 'connected' && telemetry?.ecgWaveform.length
+                ? 'ECG sensor data connected'
+                : telemetryStatus === 'error'
+                  ? 'Telemetry connection error'
+                  : 'Waiting for ECG sensor data'}
+            </span>
           </div>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Play, Pause } from 'lucide-react';
+import { Activity } from 'lucide-react';
 import { useAmbulance } from '../context/AmbulanceContext';
 
 interface EcgCanvasProps {
@@ -13,9 +13,9 @@ export const EcgCanvas: React.FC<EcgCanvasProps> = ({ height: customHeight, colo
   const [selectedLead, setSelectedLead] = useState('II');
   const [speed, setSpeed] = useState('25 mm/s');
   const [scale, setScale] = useState('10 mm/mV');
-  const [isEcgActive, setIsEcgActive] = useState<boolean>(false); // Start with clear flat baseline wave
-  const { triggerAudioBeep, ecgWaveform } = useAmbulance();
+  const { ecgWaveform, telemetry } = useAmbulance();
   const hasLiveWaveform = ecgWaveform.length > 1;
+  const ecgSample = typeof telemetry?.ecg === 'number' ? String(telemetry.ecg) : null;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -31,30 +31,9 @@ export const EcgCanvas: React.FC<EcgCanvasProps> = ({ height: customHeight, colo
     const centerY = height / 2;
 
     const getPqstValue = (phase: number) => {
-      if (hasLiveWaveform) {
-        const sample = ecgWaveform[Math.floor(phase * ecgWaveform.length)] ?? 0;
-        return Math.max(-75, Math.min(75, sample));
-      }
-
-      // If ECG is cleared/deactivated, return 0 (Flat baseline line)
-      if (!isEcgActive) return 0;
-
-      if (phase > 0.15 && phase < 0.22) {
-        return Math.sin((phase - 0.15) * (Math.PI / 0.07)) * 12;
-      } else if (phase > 0.35 && phase < 0.38) {
-        return -8;
-      } else if (phase >= 0.38 && phase < 0.44) {
-        if (Math.abs(phase - 0.41) < 0.01) {
-          triggerAudioBeep('ecg');
-        }
-        const rRatio = (phase - 0.38) / 0.06;
-        return (1 - Math.abs(rRatio - 0.5) * 2) * -75;
-      } else if (phase >= 0.44 && phase < 0.48) {
-        return 16;
-      } else if (phase > 0.60 && phase < 0.75) {
-        return Math.sin((phase - 0.60) * (Math.PI / 0.15)) * 18;
-      }
-      return 0;
+      if (!hasLiveWaveform) return 0;
+      const sample = ecgWaveform[Math.floor(phase * ecgWaveform.length)] ?? 0;
+      return Math.max(-75, Math.min(75, sample));
     };
 
     let phaseCounter = 0;
@@ -85,7 +64,7 @@ export const EcgCanvas: React.FC<EcgCanvasProps> = ({ height: customHeight, colo
         ctx.strokeStyle = customColor || '#22c55e';
         ctx.lineWidth = 2.2;
         ctx.shadowColor = customColor || '#22c55e';
-        ctx.shadowBlur = isEcgActive ? 6 : 0;
+        ctx.shadowBlur = hasLiveWaveform ? 6 : 0;
         ctx.moveTo(x - speedMult, points[x - speedMult] || centerY);
         ctx.lineTo(x, yVal);
         ctx.stroke();
@@ -105,7 +84,7 @@ export const EcgCanvas: React.FC<EcgCanvasProps> = ({ height: customHeight, colo
     return () => {
       cancelAnimationFrame(animationId);
     };
-  }, [speed, scale, selectedLead, isEcgActive, triggerAudioBeep, customColor, ecgWaveform, hasLiveWaveform]);
+  }, [speed, scale, selectedLead, customColor, ecgWaveform, hasLiveWaveform]);
 
   return (
     <div className="dashboard-card p-4 flex flex-col justify-between relative overflow-hidden h-full">
@@ -118,20 +97,6 @@ export const EcgCanvas: React.FC<EcgCanvasProps> = ({ height: customHeight, colo
         </div>
 
         <div className="flex items-center space-x-3 text-xs text-slate-400">
-          {/* Signal Activation / Clear Baseline Toggle */}
-          <button
-            onClick={() => setIsEcgActive(!isEcgActive)}
-            className={`px-2.5 py-1 rounded text-xs font-bold transition-all cursor-pointer flex items-center gap-1 ${
-              isEcgActive
-                ? 'bg-emerald-600/20 text-emerald-400 border border-emerald-500/40'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700'
-            }`}
-            title="Toggle between Zero Baseline and Live ECG Wave Sweep"
-          >
-            {isEcgActive || hasLiveWaveform ? <Pause className="w-3 h-3 text-emerald-400" /> : <Play className="w-3 h-3 text-blue-400" />}
-            <span>{hasLiveWaveform ? 'IoT ECG Live' : isEcgActive ? 'Live Sweep Active' : 'Zero Baseline (Cleared)'}</span>
-          </button>
-
           <div className="flex items-center space-x-1">
             <span className="text-slate-500">Leads:</span>
             <select
@@ -172,8 +137,14 @@ export const EcgCanvas: React.FC<EcgCanvasProps> = ({ height: customHeight, colo
         />
 
         <div className="absolute bottom-2.5 right-3 flex items-center space-x-1.5 bg-slate-950/80 border border-emerald-500/40 px-2.5 py-1 rounded-full text-[11px] font-semibold text-emerald-400 backdrop-blur-sm">
-          <span className={`w-2 h-2 rounded-full ${isEcgActive || hasLiveWaveform ? 'bg-emerald-500 live-pulse-dot' : 'bg-slate-500'}`}></span>
-          <span>{hasLiveWaveform ? 'IoT Live Telemetry' : isEcgActive ? 'Live Telemetry' : 'Zero Signal (Cleared)'}</span>
+          <span className={`w-2 h-2 rounded-full ${hasLiveWaveform ? 'bg-emerald-500 live-pulse-dot' : 'bg-slate-500'}`}></span>
+          <span>
+            {hasLiveWaveform
+              ? 'Live sensor waveform'
+              : ecgSample !== null
+                ? `Latest ECG sample: ${ecgSample}`
+                : 'Waiting for ECG sensor data'}
+          </span>
         </div>
       </div>
     </div>

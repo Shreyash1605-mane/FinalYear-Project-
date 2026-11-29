@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Settings, ShieldCheck, Server, Save, Radio } from 'lucide-react';
+import { UserProfileManager } from '../components/UserProfileManager';
 
 export const SettingsView: React.FC = () => {
   const [serverIp, setServerIp] = useState('192.168.10.45:8080');
@@ -120,6 +121,8 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <UserProfileManager />
     </div>
   );
 };

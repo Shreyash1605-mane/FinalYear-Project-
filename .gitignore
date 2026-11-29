@@ -11,6 +11,15 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+!.env.example
+!.env.*.example
+serviceAccountKey.json
+service-account*.json
+*-service-account.json
+gateway/.env
+gateway/service-account*.json
 
 # Editor directories and files
 .vscode/*

@@ -517,10 +517,233 @@ Before connecting physical hardware:
 
 1.  Confirm the wiring and pin assignments in the firmware.
 2.  Configure the correct serial baud rate and I²C pins.
-3.  Set up an authenticated MQTT broker and topic permissions.
-4.  Test using simulated GPS and sensor values first.
+3.  Configure the device's authenticated HTTPS endpoint, or the optional
+    MQTT transport described below.
+4.  Test using synthetic values before connecting sensors.
 5.  Confirm that loss of network or invalid data cannot trigger an
     unsafe traffic action.
+
+### Live dashboard telemetry bridge: HTTPS device endpoint
+
+The dashboard listens to Firestore in real time at
+`Ambulance/{ambulanceId}/telemetry/live`. The included gateway forwards
+device HTTP POST requests to that document. The browser does not connect
+to the device; it uses Firebase sign-in for dashboard reads, and Firebase
+Admin credentials stay on the backend.
+
+The device sends `POST /api/device/telemetry` with a JSON body and
+`Authorization: Bearer <firebase-id-token>`. The gateway verifies the
+token, requires the `ambulance_staff` role, and accepts data only when
+the payload ambulance ID matches that account's assigned ambulance.
+There is no crew-session step or separate device token. HTTPS is
+required for deployed devices. Local HTTP is only for development on a
+trusted machine/network.
+
+Telemetry payload contract (synthetic example only; do not use as a
+clinical reading):
+
+```json
+{
+  "ambulanceId": "AMB-101",
+  "timestamp": 1795800000000,
+  "heartRate": 78,
+  "spo2": 97,
+  "bloodPressure": "120/80",
+  "respiratoryRate": 16,
+  "temperature": 36.8,
+  "ecgWaveform": [-2, 0, 3]
+}
+```
+
+`timestamp` is Unix epoch milliseconds (the gateway uses receive time if
+it is omitted), temperature is degrees Celsius, blood pressure is
+`systolic/diastolic`, and ECG samples must be finite numbers. Blood
+pressure, respiratory rate, temperature, ECG, and ECG waveform fields
+may be omitted when their sensors do not provide them; the dashboard
+shows unavailable measurements as `--`. The displayed ECG is only a
+waveform visualization, not a calibrated medical trace. Do not send
+fabricated or inferred values.
+
+#### Local end-to-end setup
+
+1. In Firebase Console, enable Email/Password Authentication and deploy
+   the restrictive rules with `firebase deploy --only firestore:rules`.
+   Create or use an ambulance-staff account assigned to `AMB-101`; the
+   staff member must sign out and back in after a new role is assigned.
+2. Copy the environment templates:
+
+   ```powershell
+   if (-not (Test-Path .env.local)) { Copy-Item .env.example .env.local }
+   if (-not (Test-Path mqtt-backend\.env)) {
+     Copy-Item mqtt-backend\.env.example mqtt-backend\.env
+   }
+   ```
+
+   In `.env.local`, configure the Firebase web settings and set:
+
+   ```dotenv
+   VITE_AMBULANCE_ID=AMB-101
+   VITE_GATEWAY_API_URL=http://localhost:8080
+   ```
+
+3. In `mqtt-backend/.env`, set `AMBULANCE_ID` to the Firestore/dashboard
+   ambulance ID (currently `AMB-108`). Configure the MQTT broker host,
+   port, username, password, telemetry topic, `PORT=8080`, and
+   `WEB_ORIGINS=http://localhost:5173`. Place the Firebase service-account
+   key at `mqtt-backend/serviceAccountKey.json`; keep it private and
+   git-ignored. In deployment, use the host's service identity or secret
+   manager and set `FIREBASE_PROJECT_ID`. Never put Firebase passwords
+   or service-account credentials in device firmware.
+4. Start the integrated MQTT and HTTP gateway in one PowerShell window:
+
+   ```powershell
+   npm --prefix mqtt-backend install
+   npm --prefix mqtt-backend test
+   npm --prefix mqtt-backend start
+   ```
+
+   `http://localhost:8080/ready` should return HTTP 200 when the backend
+   is running. MQTT data is accepted using the configured broker
+   credentials.
+5. Start the dashboard in another window with `npm run dev` and sign in
+   using the authorized Firebase email and password. Ambulance staff
+   access only telemetry for their assigned ambulance; doctors and admins
+   retain their existing access.
+6. For HTTPS telemetry, send a Firebase ID token from an authenticated
+   ambulance-staff account. The gateway checks that the account's
+   assigned ambulance matches the telemetry payload. MQTT devices use
+   the configured broker username and password instead.
+
+#### Deploying beyond local development
+
+The ESP32 and dashboard need to reach a publicly hosted gateway over
+HTTPS. Deploy the repository so `mqtt-backend/` and `gateway/` are both
+available to the backend, and run `npm --prefix mqtt-backend start`.
+Set `MQTT_HOST`, `MQTT_PORT`, `MQTT_USERNAME`, `MQTT_PASSWORD`,
+`MQTT_TOPIC`, `FIREBASE_PROJECT_ID`, and
+`WEB_ORIGINS` using the host's secret/environment settings, and configure
+Firebase Admin with a least-privilege service identity. Set
+`VITE_GATEWAY_API_URL` to the gateway's HTTPS origin and rebuild/redeploy
+the frontend. Do not expose the gateway over plain HTTP or put Firebase
+credentials in frontend code or firmware.
+
+Send readings often enough to meet the dashboard's 30-second freshness
+limit; batching ECG samples can reduce request overhead. Implement
+retries for temporary network failures, but do not queue and later show
+stale readings as current.
+
+Firestore rules allow live telemetry reads only to authenticated users
+whose Firebase custom claim is `role: "doctor"` or `role: "admin"`, or
+ambulance staff whose `ambulanceId` claim matches the requested
+ambulance. Writes from the browser are denied; the gateway uses Firebase
+Admin credentials. The HTTPS telemetry endpoint verifies an authorized
+ambulance-staff ID token and records the staff UID. MQTT telemetry is
+authenticated by the TLS broker credentials.
+The dashboard uses Firebase Email/Password Authentication and rejects
+accounts without a supported role claim.
+The expired permissive Firestore rule has been removed. The dashboard
+marks a sensor stream offline if no fresh reading arrives within 30
+seconds; adjust this threshold to the configured publish interval before
+deployment.
+
+#### Configure the services
+
+1. In Firebase Console, select the project matching `.env.local` and
+   enable **Authentication → Email/Password**. For manually provisioned
+   staff, create the Auth account and copy its UID. For automatic crew
+   provisioning, add the approved roster entry in step 5 before creating
+   the Auth account.
+2. Deploy only the restrictive Firestore rules:
+
+   ```bash
+   firebase deploy --only firestore:rules
+   ```
+
+3. Configure Firebase Admin credentials for the gateway. For local
+   development, use Google Application Default Credentials (for example,
+   `gcloud auth application-default login`). For deployment, use a
+   dedicated service identity or secret manager. From `gateway/` run:
+
+   ```bash
+   npm install
+   # Only if gateway/.env does not already exist:
+   Copy-Item .env.example .env
+   ```
+
+   Fill in the Firebase project ID in `gateway/.env` when using this
+   legacy role-management command. Keep this file private; it is
+   git-ignored.
+4. Assign the appropriate role from `gateway/`:
+
+   ```bash
+   npm run set-role -- <firebase-auth-uid> doctor
+   npm run set-role -- <firebase-auth-uid> ambulance_staff AMB-101
+   ```
+
+   Use `admin` only for a trusted administrator. Use
+   `ambulance_staff` for crew and assign only their ambulance ID. This
+   command uses Firebase Admin credentials and must never be exposed to
+   dashboard users. Staff must sign out and back in after assigning a
+   claim.
+5. To automatically provision approved new crew accounts, first add a
+   Firestore document in `AmbulanceStaffRoster` whose document ID is the
+   staff email in lowercase. Set `approved` to the boolean `true` and
+   `ambulanceId` to the assigned unit ID, for example `AMB-108`. Keep this
+   roster admin-managed; Firestore client rules deny access to it. Then
+   deploy the Auth-create function:
+
+   ```bash
+   npm --prefix functions install
+   npm --prefix functions test
+   firebase deploy --only functions:provisionAmbulanceStaffOnAuthCreate
+   ```
+
+   Create the Firebase Authentication account only after its approved
+   roster entry exists. The trigger assigns the `ambulance_staff` and
+   `ambulanceId` claims only to approved email matches; unlisted accounts
+   receive no role. Existing accounts are not backfilled by the trigger
+   and should use the `set-role` command above. Cloud Functions deployment
+   requires the Firebase project to use the Blaze plan; review budget
+   alerts and usage before enabling billing.
+6. To enable owner-only user profile management, create the
+   `system/profileManagerOwners` document in Firestore with a `uids` array
+   containing only trusted Firebase project-owner Auth UIDs. Client rules
+   deny access to this document; the callable functions read it using the
+   Admin SDK. Deploy the management functions with:
+
+   ```bash
+   npm --prefix functions test
+   firebase deploy --only functions:getProfileOwnerAccess,functions:listManagedUsers,functions:updateManagedUser
+   ```
+
+   Project owners can edit display name, email, photo URL, phone,
+   department, hospital, role, and ambulance assignment. Email changes
+   mark the new address unverified. Role and ambulance-claim changes take
+   effect in the user's dashboard after they sign out and back in. These
+   callable functions require the Firebase project to use the Blaze plan.
+7. Start the integrated gateway with `npm --prefix mqtt-backend start`.
+8. Set `VITE_GATEWAY_API_URL` to the gateway origin; use HTTPS for
+   deployed dashboards. Ambulance staff telemetry access follows the
+   authenticated account's `ambulanceId` claim.
+
+MQTT remains available as an alternative transport. For MQTT, use an
+authenticated TLS broker, restrict each device to its own telemetry and
+status topics, and configure `MQTT_HOST`, `MQTT_PORT`, `MQTT_USERNAME`,
+and `MQTT_PASSWORD` in `mqtt-backend/.env`. Never disable TLS
+verification.
+
+The broker account, Firebase project, and Firebase Auth users belong to
+the operator; they cannot be provisioned from this repository. Do not
+send service-account keys, broker passwords, or patient data in chat.
+
+The exact sensor models and pinout are not yet known, so ESP32 firmware
+and wiring are not included. Confirm the sensor models before
+implementing sensor drivers. The current telemetry contract does not
+include GPS coordinates, even though a NEO-6M can provide them; live GPS
+requires adding coordinate fields through the gateway and dashboard.
+The listed components do not provide blood pressure, respiratory rate,
+or temperature measurements; add appropriate sensors or change the
+contract rather than fabricating those readings.
 
 ## Configuration
 
@@ -704,3 +927,11 @@ The browser listener and the typed hardware-gateway write entry point are in
 snapshot and signaling metadata; the camera and two-way voice media must be
 provided by a WebRTC/media gateway referenced by `cameraStreamUrl` and
 `intercomChannelId`.
+
+
+
+
+
+
+Do not store account passwords in this repository. Create or reset them
+through Firebase Authentication and deliver reset links privately.

@@ -3,7 +3,8 @@ import { useAmbulance } from '../context/AmbulanceContext';
 import { FileText, Download, Printer, Activity } from 'lucide-react';
 
 export const ReportsAnalytics: React.FC = () => {
-  const { patient, treatments, medications } = useAmbulance();
+  const { patient, treatments, medications, vitals, ambulance, telemetry } = useAmbulance();
+  const getVitalValue = (id: string) => vitals.find((vital) => vital.id === id)?.value ?? '--';
 
   const handlePrint = () => {
     window.print();
@@ -51,8 +52,8 @@ export const ReportsAnalytics: React.FC = () => {
 
           <div className="text-right text-xs space-y-1">
             <div><strong>Date:</strong> {new Date().toLocaleDateString()}</div>
-            <div><strong>Time Initiated:</strong> 10:12 AM</div>
-            <div><strong>Unit ID:</strong> AMB-108 (ICU Unit)</div>
+            <div><strong>Last sensor update:</strong> {telemetry ? new Date(telemetry.timestamp).toLocaleTimeString() : 'No live reading'}</div>
+            <div><strong>Unit ID:</strong> {ambulance.ambulanceId}</div>
           </div>
         </div>
 
@@ -79,28 +80,28 @@ export const ReportsAnalytics: React.FC = () => {
         {/* Section 1: Initial Vitals Snapshot */}
         <div className="space-y-3">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-2">
-            <Activity className="w-4 h-4 text-emerald-400" /> Initial Vitals Baseline at Pick-up
+            <Activity className="w-4 h-4 text-emerald-400" /> Current sensor readings
           </h3>
           <div className="grid grid-cols-5 gap-3 text-xs">
             <div className="bg-slate-800/40 p-3 rounded-lg border border-slate-800">
               <span className="text-slate-400 block">Heart Rate</span>
-              <span className="text-emerald-400 font-bold text-base">120 bpm</span>
+              <span className="text-emerald-400 font-bold text-base">{getVitalValue('hr')} bpm</span>
             </div>
             <div className="bg-slate-800/40 p-3 rounded-lg border border-slate-800">
               <span className="text-slate-400 block">SpO2 Level</span>
-              <span className="text-cyan-400 font-bold text-base">94 %</span>
+              <span className="text-cyan-400 font-bold text-base">{getVitalValue('spo2')} %</span>
             </div>
             <div className="bg-slate-800/40 p-3 rounded-lg border border-slate-800">
               <span className="text-slate-400 block">Blood Pressure</span>
-              <span className="text-amber-400 font-bold text-base">130/85 mmHg</span>
+              <span className="text-amber-400 font-bold text-base">{getVitalValue('bp')} mmHg</span>
             </div>
             <div className="bg-slate-800/40 p-3 rounded-lg border border-slate-800">
               <span className="text-slate-400 block">Resp. Rate</span>
-              <span className="text-purple-400 font-bold text-base">24 rpm</span>
+              <span className="text-purple-400 font-bold text-base">{getVitalValue('rr')} rpm</span>
             </div>
             <div className="bg-slate-800/40 p-3 rounded-lg border border-slate-800">
               <span className="text-slate-400 block">Body Temp</span>
-              <span className="text-red-400 font-bold text-base">37.2 °C</span>
+              <span className="text-red-400 font-bold text-base">{getVitalValue('temp')} °C</span>
             </div>
           </div>
         </div>

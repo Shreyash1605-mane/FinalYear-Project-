@@ -1,0 +1,14 @@
+{
+  "name": "ambulance-mqtt-firestore-gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file=.env mqtt-firestore.mjs",
+    "set-role": "node --env-file=.env set-user-role.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "mqtt": "^5.10.0"
+  }
+}

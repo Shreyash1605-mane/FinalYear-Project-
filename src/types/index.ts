@@ -47,15 +47,26 @@ export interface AmbulanceLocation {
 export interface AmbulanceTelemetry {
   ambulanceId: string;
   timestamp: number;
-  heartRate: number;
-  spo2: number;
-  bloodPressure: string;
-  respiratoryRate: number;
-  temperature: number;
+  heartRate: number | null;
+  spo2: number | null;
+  bloodPressure: string | null;
+  respiratoryRate: number | null;
+  temperature: number | null;
+  ecg: number | null;
   ecgWaveform: number[];
+  operatorUid?: string;
   cameraStreamUrl?: string;
   intercomChannelId?: string;
   connectionStatus: 'online' | 'offline';
+}
+
+export interface TelemetrySample {
+  timestamp: number;
+  heartRate: number | null;
+  spo2: number | null;
+  bloodPressure: string | null;
+  respiratoryRate: number | null;
+  temperature: number | null;
 }
 
 export interface Treatment {
