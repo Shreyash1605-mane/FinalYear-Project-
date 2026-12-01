@@ -53,7 +53,9 @@ export interface AmbulanceTelemetry {
   respiratoryRate: number | null;
   temperature: number | null;
   ecg: number | null;
+  ecgRaw?: number | null;
   ecgWaveform: number[];
+  deviceStatus?: string;
   operatorUid?: string;
   cameraStreamUrl?: string;
   intercomChannelId?: string;

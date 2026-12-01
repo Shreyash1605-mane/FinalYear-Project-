@@ -6,85 +6,124 @@ interface EcgCanvasProps {
   height?: number;
   color?: string;
   speed?: number;
+  paused?: boolean;
 }
 
-export const EcgCanvas: React.FC<EcgCanvasProps> = ({ height: customHeight, color: customColor }) => {
+export const EcgCanvas: React.FC<EcgCanvasProps> = ({ height: customHeight, color: customColor, paused = false }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [selectedLead, setSelectedLead] = useState('II');
   const [speed, setSpeed] = useState('25 mm/s');
   const [scale, setScale] = useState('10 mm/mV');
   const { ecgWaveform, telemetry } = useAmbulance();
-  const hasLiveWaveform = ecgWaveform.length > 1;
-  const ecgSample = typeof telemetry?.ecg === 'number' ? String(telemetry.ecg) : null;
+  const hasSensorEcg = ecgWaveform.length > 0
+    || typeof telemetry?.ecgRaw === 'number'
+    || (telemetry?.ecgWaveform.length ?? 0) > 0;
+  const heartRate = telemetry?.heartRate;
+  const hasHeartRate = typeof heartRate === 'number' && heartRate > 0 && heartRate <= 300;
 
   useEffect(() => {
+    if (paused) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-
-    let animationId: number;
-    let x = 0;
-    const points: number[] = [];
     const height = canvas.height;
     const width = canvas.width;
     const centerY = height / 2;
 
-    const getPqstValue = (phase: number) => {
-      if (!hasLiveWaveform) return 0;
-      const sample = ecgWaveform[Math.floor(phase * ecgWaveform.length)] ?? 0;
-      return Math.max(-75, Math.min(75, sample));
+    ctx.fillStyle = '#091322';
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.strokeStyle = 'rgba(34, 197, 94, 0.08)';
+    ctx.lineWidth = 1;
+    for (let gx = 0; gx < width; gx += 25) {
+      ctx.beginPath();
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, height);
+      ctx.stroke();
+    }
+    for (let gy = 0; gy < height; gy += 25) {
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.lineTo(width, gy);
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.strokeStyle = customColor || '#22c55e';
+    ctx.lineWidth = 2.2;
+    ctx.shadowColor = customColor || '#22c55e';
+    ctx.shadowBlur = 6;
+
+    if (hasSensorEcg) {
+      if (ecgWaveform.length === 0) return;
+      const baseline = ecgWaveform.reduce((sum, sample) => sum + sample, 0) / ecgWaveform.length;
+      const peak = ecgWaveform.reduce(
+        (largest, sample) => Math.max(largest, Math.abs(sample - baseline)),
+        0,
+      );
+      const amplitudeScale = peak > 0 ? (height * 0.38) / peak : 1;
+      ecgWaveform.forEach((sample, index) => {
+        const x = ecgWaveform.length === 1
+          ? width / 2
+          : (index / (ecgWaveform.length - 1)) * width;
+        const y = centerY - (sample - baseline) * amplitudeScale;
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      return;
+    }
+
+    if (!hasHeartRate || typeof heartRate !== 'number') return;
+
+    const windowSeconds = 6;
+    const beatInterval = 60 / heartRate;
+    const beatOffset = beatInterval * 0.4;
+    const signalAt = (time: number) => {
+      const phase = ((time - beatOffset) / beatInterval % 1 + 1) % 1;
+      const gaussian = (center: number, spread: number) => {
+        const normalized = (phase - center) / spread;
+        return Math.exp(-(normalized * normalized));
+      };
+      return 0.12 * gaussian(0.18, 0.055)
+        - 0.18 * gaussian(0.37, 0.018)
+        + gaussian(0.4, 0.012)
+        - 0.28 * gaussian(0.43, 0.02)
+        + 0.3 * gaussian(0.68, 0.09);
     };
 
-    let phaseCounter = 0;
-    const speedMult = speed === '50 mm/s' ? 3 : 2;
+    const samples = Math.ceil(width);
+    for (let index = 0; index < samples; index += 1) {
+      const time = (index / (samples - 1)) * windowSeconds;
+      const x = (index / (samples - 1)) * width;
+      const y = centerY - signalAt(time) * height * 0.34;
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
 
-    const render = () => {
-      phaseCounter += 0.015;
-      if (phaseCounter > 1) phaseCounter = 0;
-
-      const yVal = centerY + getPqstValue(phaseCounter);
-      points[x] = yVal;
-
-      const wipeWidth = 20;
-      ctx.fillStyle = '#091322';
-      ctx.fillRect(x, 0, wipeWidth, height);
-
-      ctx.strokeStyle = 'rgba(34, 197, 94, 0.08)';
+    for (let beatTime = beatOffset + beatInterval * 0.4;
+      beatTime <= windowSeconds;
+      beatTime += beatInterval) {
+      const x = (beatTime / windowSeconds) * width;
+      const y = centerY - height * 0.34;
+      ctx.beginPath();
+      ctx.setLineDash([3, 4]);
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.7)';
       ctx.lineWidth = 1;
-      for (let gx = x; gx < x + wipeWidth; gx += 25) {
-        ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, height);
-        ctx.stroke();
-      }
-
-      if (x > 1) {
-        ctx.beginPath();
-        ctx.strokeStyle = customColor || '#22c55e';
-        ctx.lineWidth = 2.2;
-        ctx.shadowColor = customColor || '#22c55e';
-        ctx.shadowBlur = hasLiveWaveform ? 6 : 0;
-        ctx.moveTo(x - speedMult, points[x - speedMult] || centerY);
-        ctx.lineTo(x, yVal);
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-      }
-
-      x += speedMult;
-      if (x >= width) {
-        x = 0;
-      }
-
-      animationId = requestAnimationFrame(render);
-    };
-
-    render();
-
-    return () => {
-      cancelAnimationFrame(animationId);
-    };
-  }, [speed, scale, selectedLead, customColor, ecgWaveform, hasLiveWaveform]);
+      ctx.moveTo(x, 12);
+      ctx.lineTo(x, height - 12);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.fillStyle = '#facc15';
+      ctx.arc(x, y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }, [speed, scale, selectedLead, customColor, ecgWaveform, hasSensorEcg, heartRate, hasHeartRate, paused]);
 
   return (
     <div className="dashboard-card p-4 flex flex-col justify-between relative overflow-hidden h-full">
@@ -92,7 +131,7 @@ export const EcgCanvas: React.FC<EcgCanvasProps> = ({ height: customHeight, colo
         <div className="flex items-center space-x-2">
           <Activity className="w-4 h-4 text-emerald-400" />
           <h3 className="text-sm font-bold text-slate-100 uppercase tracking-wide">
-            ECG Diagnostic Waveform
+            ECG Waveform Monitor
           </h3>
         </div>
 
@@ -136,17 +175,24 @@ export const EcgCanvas: React.FC<EcgCanvasProps> = ({ height: customHeight, colo
           className="w-full h-full object-cover block"
         />
 
-        <div className="absolute bottom-2.5 right-3 flex items-center space-x-1.5 bg-slate-950/80 border border-emerald-500/40 px-2.5 py-1 rounded-full text-[11px] font-semibold text-emerald-400 backdrop-blur-sm">
-          <span className={`w-2 h-2 rounded-full ${hasLiveWaveform ? 'bg-emerald-500 live-pulse-dot' : 'bg-slate-500'}`}></span>
+        <div className={`absolute bottom-2.5 right-3 flex items-center space-x-1.5 bg-slate-950/90 border px-2.5 py-1 rounded-full text-[11px] font-semibold backdrop-blur-sm ${
+          hasSensorEcg ? 'border-emerald-500/40 text-emerald-400' : 'border-amber-500/40 text-amber-300'
+        }`}>
+          <span className={`w-2 h-2 rounded-full ${hasSensorEcg ? 'bg-emerald-500 live-pulse-dot' : 'bg-amber-400'}`}></span>
           <span>
-            {hasLiveWaveform
-              ? 'Live sensor waveform'
-              : ecgSample !== null
-                ? `Latest ECG sample: ${ecgSample}`
-                : 'Waiting for ECG sensor data'}
+            {hasSensorEcg
+              ? 'Live sensor ECG'
+              : hasHeartRate
+                ? `HR-paced illustration · ${heartRate} bpm · markers show calculated beats`
+                : 'Waiting for ECG or heart-rate data'}
           </span>
         </div>
       </div>
+      {!hasSensorEcg && hasHeartRate && (
+        <p className="mt-2 text-[11px] text-amber-300">
+          Illustrative only—not measured ECG and not for clinical interpretation.
+        </p>
+      )}
     </div>
   );
 };

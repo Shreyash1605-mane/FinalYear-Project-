@@ -52,10 +52,7 @@ export function parseAmbulanceTelemetry(value: unknown): AmbulanceTelemetry {
   const respiratoryRate = readOptionalNumber(value, 'respiratoryRate');
   const temperature = readOptionalNumber(value, 'temperature');
   const ecg = readOptionalNumber(value, 'ecg');
-  if (heartRate === null && spo2 === null && value.bloodPressure == null
-    && respiratoryRate === null && temperature === null && ecg === null && ecgWaveform.length === 0) {
-    throw new Error('Telemetry document must contain at least one sensor measurement.');
-  }
+  const ecgRaw = readOptionalNumber(value, 'ecgRaw');
 
   return {
     ambulanceId: value.ambulanceId,
@@ -66,7 +63,9 @@ export function parseAmbulanceTelemetry(value: unknown): AmbulanceTelemetry {
     respiratoryRate,
     temperature,
     ecg,
+    ecgRaw,
     ecgWaveform,
+    deviceStatus: typeof value.deviceStatus === 'string' ? value.deviceStatus : undefined,
     operatorUid: typeof value.operatorUid === 'string' ? value.operatorUid : undefined,
     cameraStreamUrl: typeof value.cameraStreamUrl === 'string' ? value.cameraStreamUrl : undefined,
     intercomChannelId: typeof value.intercomChannelId === 'string' ? value.intercomChannelId : undefined,

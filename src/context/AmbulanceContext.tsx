@@ -338,7 +338,14 @@ export const AmbulanceProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const isNewSample = lastTelemetryTimestamp.current !== nextTelemetry.timestamp;
         lastTelemetryTimestamp.current = nextTelemetry.timestamp;
         setTelemetry(nextTelemetry);
-        setEcgWaveform(nextTelemetry.ecgWaveform);
+        setEcgWaveform((currentWaveform) => {
+          const rawSample = nextTelemetry.ecgRaw;
+          return typeof rawSample === 'number'
+            ? [...currentWaveform, rawSample].slice(-300)
+            : nextTelemetry.ecgWaveform.length > 0
+              ? nextTelemetry.ecgWaveform
+              : currentWaveform;
+        });
         setTelemetryStatus(nextTelemetry.connectionStatus === 'online' ? 'connected' : 'offline');
         setTelemetryError(null);
         if (isNewSample) {

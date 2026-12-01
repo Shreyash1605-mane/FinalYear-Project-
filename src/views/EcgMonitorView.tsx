@@ -4,10 +4,13 @@ import { HeartPulse, AlertCircle, Play, Pause, Volume2 } from 'lucide-react';
 import { useAmbulance } from '../context/AmbulanceContext';
 
 export const EcgMonitorView: React.FC = () => {
-  const { triggerAudioBeep, vitals, telemetryStatus, telemetry } = useAmbulance();
+  const { triggerAudioBeep, vitals, telemetryStatus, telemetry, ecgWaveform } = useAmbulance();
   const [selectedLead, setSelectedLead] = useState<string>('Lead II');
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const heartRate = vitals.find((vital) => vital.id === 'hr')?.value ?? '--';
+  const hasSensorEcg = ecgWaveform.length > 0
+    || typeof telemetry?.ecgRaw === 'number'
+    || (telemetry?.ecgWaveform.length ?? 0) > 0;
 
   const leadsList = ['Lead I', 'Lead II', 'Lead III', 'aVR', 'aVL', 'aVF', 'V1', 'V2', 'V3', 'V4', 'V5', 'V6'];
 
@@ -81,7 +84,7 @@ export const EcgMonitorView: React.FC = () => {
 
         {/* Live Canvas Monitor */}
         <div className="relative">
-          <EcgCanvas height={280} color="#22c55e" speed={1.5} />
+          <EcgCanvas height={280} color="#22c55e" speed={1.5} paused={isPaused} />
           {isPaused && (
             <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center">
               <span className="bg-amber-500 text-slate-950 px-4 py-1.5 rounded-full font-bold text-xs shadow-lg uppercase tracking-wider">
@@ -108,11 +111,13 @@ export const EcgMonitorView: React.FC = () => {
           <div className="bg-slate-900/80 p-3 rounded-lg border border-slate-800 flex items-center gap-2 text-slate-400">
             <AlertCircle className="w-4 h-4 text-blue-400 shrink-0" />
             <span className="font-semibold text-[11px]">
-              {telemetryStatus === 'connected' && telemetry?.ecgWaveform.length
+              {telemetryStatus === 'connected' && hasSensorEcg
                 ? 'ECG sensor data connected'
                 : telemetryStatus === 'error'
                   ? 'Telemetry connection error'
-                  : 'Waiting for ECG sensor data'}
+                  : telemetryStatus === 'connected' && typeof telemetry?.heartRate === 'number'
+                    ? 'Heart-rate-paced illustration; ECG sensor data unavailable'
+                    : 'Waiting for ECG or heart-rate data'}
             </span>
           </div>
         </div>

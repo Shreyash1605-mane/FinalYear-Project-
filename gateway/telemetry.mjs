@@ -29,9 +29,17 @@ export function parseTelemetryMessage(
     throw new Error('Telemetry destination ambulance ID is invalid.');
   }
 
-  let timestamp = message.timestamp ?? message.deviceTimestamp ?? now;
+  const timestampValue = message.timestamp ?? message.deviceTimestamp;
+  let timestamp = timestampValue ?? now;
+  if (typeof timestamp === 'string') {
+    const text = timestamp.trim();
+    const numericTimestamp = Number(text);
+    timestamp = text !== '' && Number.isFinite(numericTimestamp)
+      ? numericTimestamp
+      : Date.parse(text);
+  }
   if (!isFiniteNumber(timestamp)) {
-    throw new Error('Telemetry timestamp must be a finite number.');
+    throw new Error('Telemetry timestamp must be epoch milliseconds, epoch seconds, or an ISO date string.');
   }
   if (timestamp >= 1_000_000_000 && timestamp < 100_000_000_000) {
     timestamp *= 1000;
@@ -46,7 +54,10 @@ export function parseTelemetryMessage(
   const spo2 = readOptionalNumber(message, 'spo2');
   const respiratoryRate = readOptionalNumber(message, 'respiratoryRate');
   const temperature = readOptionalNumber(message, 'temperature');
-  const ecg = readOptionalNumber(message, 'ecg');
+  const ecgRaw = message.ecgValid === false ? null : readOptionalNumber(message, 'ecgRaw');
+  const ecg = readOptionalNumber(message, 'ecg')
+    ?? (message.ecgValid === true ? ecgRaw : null);
+  const deviceStatus = typeof message.status === 'string' ? message.status.trim() : '';
   let bloodPressure = null;
   if (message.bloodPressure !== undefined && message.bloodPressure !== null) {
     if (typeof message.bloodPressure !== 'string' || !/^\d{2,3}\/\d{2,3}$/.test(message.bloodPressure)) {
@@ -62,8 +73,9 @@ export function parseTelemetryMessage(
     throw new Error('Telemetry field "ecgWaveform" must contain at most 3000 finite samples.');
   }
   if (heartRate === null && spo2 === null && bloodPressure === null
-    && respiratoryRate === null && temperature === null && ecg === null && ecgWaveform.length === 0) {
-    throw new Error('Telemetry payload must contain at least one sensor measurement.');
+    && respiratoryRate === null && temperature === null && ecg === null
+    && ecgRaw === null && ecgWaveform.length === 0 && deviceStatus === '') {
+    throw new Error('Telemetry payload must contain a sensor measurement or a non-empty device status.');
   }
 
   return {
@@ -75,7 +87,9 @@ export function parseTelemetryMessage(
     respiratoryRate,
     temperature,
     ecg,
+    ...(ecgRaw !== null ? { ecgRaw } : {}),
     ecgWaveform,
+    ...(deviceStatus ? { deviceStatus } : {}),
     connectionStatus: 'online',
   };
 }

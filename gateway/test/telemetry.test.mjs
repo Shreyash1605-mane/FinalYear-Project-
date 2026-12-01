@@ -46,6 +46,74 @@ test('normalizes Unix epoch seconds to milliseconds', () => {
   assert.equal(result.timestamp, 1795800000000);
 });
 
+test('accepts epoch timestamps sent as strings', () => {
+  const result = parseTelemetryMessage(Buffer.from(JSON.stringify({
+    ambulanceId: 'AMB-108',
+    timestamp: '1795800000',
+    heartRate: 78,
+  })), 'AMB-108');
+
+  assert.equal(result.timestamp, 1795800000000);
+});
+
+test('accepts ISO timestamp strings and rejects malformed timestamps', () => {
+  const result = parseTelemetryMessage(Buffer.from(JSON.stringify({
+    ambulanceId: 'AMB-108',
+    timestamp: '2026-12-01T10:00:00.000Z',
+    heartRate: 78,
+  })), 'AMB-108');
+
+  assert.equal(result.timestamp, Date.parse('2026-12-01T10:00:00.000Z'));
+  assert.throws(() => parseTelemetryMessage(Buffer.from(JSON.stringify({
+    ambulanceId: 'AMB-108',
+    timestamp: 'not-a-timestamp',
+    heartRate: 78,
+  })), 'AMB-108'), /epoch milliseconds, epoch seconds, or an ISO date string/);
+});
+
+test('accepts hardware status updates when no sensors have a valid reading', () => {
+  const result = parseTelemetryMessage(Buffer.from(JSON.stringify({
+    ambulanceId: 'AMB001',
+    timestamp: '2026-12-01T10:00:00.000Z',
+    status: 'waiting-for-sensor',
+    heartRate: null,
+    spo2: null,
+    ecgRaw: 2048,
+    ecgValid: false,
+  })), 'AMB001', { ambulanceId: 'AMB-108' });
+
+  assert.equal(result.ambulanceId, 'AMB-108');
+  assert.equal(result.heartRate, null);
+  assert.equal(result.spo2, null);
+  assert.equal(result.ecg, null);
+  assert.equal(result.deviceStatus, 'waiting-for-sensor');
+  assert.equal(result.connectionStatus, 'online');
+});
+
+test('maps valid raw ECG samples to the ECG measurement', () => {
+  const result = parseTelemetryMessage(Buffer.from(JSON.stringify({
+    ambulanceId: 'AMB001',
+    timestamp: 1795800000000,
+    ecgRaw: 2048,
+    ecgValid: true,
+  })), 'AMB001');
+
+  assert.equal(result.ecg, 2048);
+  assert.equal(result.ecgRaw, 2048);
+});
+
+test('accepts an ecgRaw hardware sample without a waveform array', () => {
+  const result = parseTelemetryMessage(Buffer.from(JSON.stringify({
+    ambulanceId: 'AMB001',
+    timestamp: 1795800000000,
+    ecgRaw: 1900,
+  })), 'AMB001');
+
+  assert.equal(result.ecgRaw, 1900);
+  assert.equal(result.ecg, null);
+  assert.deepEqual(result.ecgWaveform, []);
+});
+
 test('rejects payloads with a mismatched ambulance ID', () => {
   const payload = { ...validPayload, ambulanceId: 'AMB-999' };
   assert.throws(
@@ -64,7 +132,7 @@ test('rejects incomplete or malformed sensor values', () => {
   const emptyPayload = { ambulanceId: 'AMB-108' };
   assert.throws(
     () => parseTelemetryMessage(Buffer.from(JSON.stringify(emptyPayload)), 'AMB-108'),
-    /at least one sensor measurement/,
+    /sensor measurement or a non-empty device status/,
   );
 });
 
